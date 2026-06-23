@@ -5,6 +5,7 @@
 *
 * simple register that stores the running maximum value in a row during the pooling operation
 */
+
 module max_reg #(parameter N = 8) (
     input clk,
     input ce,
@@ -14,14 +15,11 @@ module max_reg #(parameter N = 8) (
     output reg [N-1:0] reg_op
 );
 
-always@(posedge clk) 
-begin
+always@(posedge clk) begin
     if(master_rst)
         reg_op <= 0;
-    else 
-    begin
-        if(ce) 
-        begin
+    else begin
+        if(ce) begin
             if(rst_max) begin
                 reg_op <=0;
             end

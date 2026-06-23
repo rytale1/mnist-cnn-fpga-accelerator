@@ -3,10 +3,12 @@
 /*
 * cnn_accelerator_top.sv
 *
-* A fully-functional hardware implementation of a convolutional neural network (CNN) consisting of 1 convolutional layer,
-* 1 pooling layer, and 1 fully-connected layer.
+* A fully-functional hardware-accelerated convolutional neural network (CNN) consisting of 1 convolutional layer, 1 pooling layer, 
+* and 1 fully-connected layer. 
 *
-* The weights are pre-trained on Python using the same parameters.
+* The weights are pre-trained on the MNIST dataset using PyTorch with the same parameters (check sw/training.py for detailed info).
+* The role of the hardware is to accelerate the model inference process by expediting the calculations mainly in the convolution 
+* process (convolver.v). 
 *
 * Image data is streamed into this top module through the AXI4-Stream data communication interface,
 *
@@ -26,10 +28,9 @@ module cnn_accelerator_top #(
     input ce,
     input [N-1:0] activation,
     input [(k * k) * N - 1:0] weights1,
-    input [((n - k + 1)/2) * ((n - k + 1)/2) * NUM_CLASSES - 1 : 0] weights2,
-
+    input [((n - k + 1)/2) * ((n - k + 1)/2) * NUM_CLASSES * N - 1 : 0] weights2,
     input [N-1:0] bias_0, bias_1, bias_2, bias_3, bias_4, 
-    bias_5, bias_6, bias_7, bias_8, bias_9,
+                  bias_5, bias_6, bias_7, bias_8, bias_9,
 
     output [3:0] prediction
 );
@@ -37,7 +38,7 @@ module cnn_accelerator_top #(
 //convolution i/o
 logic [N - 1:0] conv_op;
 logic valid_conv, end_conv;
-logic valid_ip;
+logic valid_pool_ip;
 
 //ReLU i/o
 logic [N - 1:0] relu_op;
@@ -65,7 +66,7 @@ convolver #(.n(n), .k(k), .s(s), .N(N), .Q(Q)) conv(
 //IMPORTANT: check if we can send current output from convolver to relu and pooler!
 //the output of the convolver is fed immediately to relu and pooler
 //if end_conv is high, then we have reached the end of the convolution and further junk data should NOT be fed to the next modules!
-assign valid_ip = valid_conv && (!end_conv);
+assign valid_pool_ip = valid_conv && (!end_conv);
 
 //instantiates ReLU activation function module
 relu #(.N(N)) act(                               
@@ -74,8 +75,9 @@ relu #(.N(N)) act(
 );
 
 //instantiates pooler module for pooling layer
+//pooler is only enabled when the input is valid! check valid_pool_ip logic above
 pooler #(.N(N), .Q(Q), .m(n-k+1), .p(p)) pool(
-    .clk(clk), .ce(valid_ip), .master_rst(global_rst),
+    .clk(clk), .ce(valid_pool_ip), .master_rst(global_rst),
     .data_in(relu_op),
     .data_out(pooler_op),
     .valid_op(valid_pool_op),
@@ -95,6 +97,7 @@ fully_connected #(.N(N), .NUM_INPUTS(((n-k+1)/2) * ((n-k+1)/2)), .NUM_CLASSES(NU
 );
 
 //instantiates argmax module
+//this gives the output of entire network!
 argmax #(.N(N)) predict (
     .score_0(score_0), .score_1(score_1), .score_2(score_2), .score_3(score_3), .score_4(score_4), 
     .score_5(score_5), .score_6(score_6), .score_7(score_7), .score_8(score_8), .score_9(score_9), 

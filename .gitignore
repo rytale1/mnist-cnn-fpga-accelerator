@@ -1,0 +1,15 @@
+
+sw/.venv/
+sw/__pycache__/
+*.pyc
+sw/mnist-data/
+
+hw/vivado/
+**/*.jou
+**/*.log
+**/*.str
+**/xsim.dir/
+**/.Xil/
+
+.DS_Store
+Thumbs.db

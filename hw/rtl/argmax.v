@@ -5,11 +5,15 @@
 *
 * Simple combinational module that allows 10 inputs for each score for each digit in the MNIST dataset. The output
 * is the digit pertaining to the largest score, and thus the predicted digit.
+*
+* Takes in the ten scores from the fully-connected layer and simply outputs the digit corresponding to the maximum
+* score at that moment.
 */
 
 module argmax #(
     parameter N = 8
 ) (
+    //scores from the fully-connected layer
     input [N-1:0] score_0, input [N-1:0] score_1,
     input [N-1:0] score_2, input [N-1:0] score_3, 
     input [N-1:0] score_4, input [N-1:0] score_5, 
@@ -23,7 +27,7 @@ reg signed [N-1:0] max_score;
 reg [3:0] temp_max; //temporarily stores the predicted digit as we cascade through the blocking assignments
 
 always @(*) begin
-    //default to 0 being the predicted digit
+    //default to 0
     max_score = score_0;
     temp_max = 4'd0;
 
@@ -72,6 +76,7 @@ always @(*) begin
         temp_max = 4'd9;
     end
 
+    //assign the output
     predicted_digit = temp_max;
 end
     

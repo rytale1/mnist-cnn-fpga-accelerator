@@ -35,7 +35,7 @@ class CNN(nn.Module):
         super(CNN, self).__init__();
 
         #conv1 outputs 1 feature map
-        self.conv1 = nn.Conv2d(in_channels=in_channels, out_channels=1, kernel_size=3, padding=0)
+        self.conv1 = nn.Conv2d(in_channels=in_channels, out_channels=1, kernel_size=3, padding=0, bias = False)
         #dimensional reduction by half of current pixel width
         self.pool = nn.MaxPool2d(kernel_size=2, stride=2)
         #fc1 maps 1 channel 13px by 13px data down to output target size
@@ -174,8 +174,76 @@ with torch.no_grad():
         _, preds = torch.max(outputs, 1)
         acc(preds, labels)
 
-# Compute and print the final accuracy
+#compute and print the final accuracy
 quantized_accuracy = acc.compute()
 print(f"\n==========================================")
 print(f"Quantized Model Test Accuracy: {quantized_accuracy * 100:.2f}%")
 print(f"==========================================")
+
+#export weights as hex for hardware
+print("\nExporting weights to Hardware .hex files...")
+
+def to_hex_8bit(val):
+    val = int(val)
+    return f"{(val & 0xFF):02X}"
+
+#convolver weights
+conv_flat = q_weights['conv1.weight'].flatten().numpy()
+with open("conv_weights.hex", "w") as f:
+    for w in conv_flat: f.write(to_hex_8bit(w) + "\n")
+
+#export fully-connected weights (WITH THE TRANSPOSE!)
+#this flips [10, 169] to [169, 10]
+fc_transposed = q_weights['fc1.weight'].numpy().T 
+fc_flat = fc_transposed.flatten()
+with open("fc_weights.hex", "w") as f:
+    for w in fc_flat: f.write(to_hex_8bit(w) + "\n")
+
+#export biases
+bias_flat = q_weights['fc1.bias'].flatten().numpy()
+with open("fc_biases.hex", "w") as f:
+    for b in bias_flat: f.write(to_hex_8bit(b) + "\n")
+
+print("Hex files generated! Ready for Vivado.")
+
+# ========================================================
+# HARDWARE TEST IMAGE EXTRACTION & PYTORCH SANITY CHECK
+# ========================================================
+print("\n--- EXTRACTING TEST IMAGE ---")
+IMAGE_INDEX = 0
+# We can reuse test_dataset from earlier in the script!
+image_tensor, label = test_dataset[IMAGE_INDEX]
+image_numpy = image_tensor.squeeze().numpy()
+
+# Quantize the image using Q=4
+Q = 4
+SCALE = 2 ** Q
+quantized_pixels = np.round(image_numpy * SCALE).astype(int)
+flat_pixels = quantized_pixels.flatten()
+
+def to_hex_8bit_img(val):
+    val = int(np.clip(val, -128, 127))
+    return f"{(val & 0xFF):02X}"
+
+hex_file_path = "C:/Users/rxias/cool_stuff/pynq_cnn_accelerator/hw/sim/test_image.hex"
+with open(hex_file_path, "w") as f:
+    for pixel in flat_pixels:
+        f.write(to_hex_8bit_img(pixel) + "\n")
+
+print(f"Successfully exported Q=4 image index {IMAGE_INDEX}")
+print(f"EXPECTED TRUE LABEL: {label}")
+
+model.eval()
+with torch.no_grad():
+    # Send the single image to the model to see what PyTorch thinks it is
+    test_img = image_tensor.unsqueeze(0).to(device)
+    raw_scores = model(test_img)
+    _, predicted_class = torch.max(raw_scores, 1)
+
+print(f"\n--- PYTORCH SANITY CHECK ---")
+print(f"PyTorch's Final Prediction: {predicted_class.item()}")
+
+# We multiply the PyTorch float scores by 16 because your hardware 
+# outputs scores in Q4 fixed-point format (2^4 = 16)
+scaled_pytorch_logits = np.round(raw_scores.cpu().numpy() * SCALE).astype(int)
+print(f"PyTorch's Expected Hardware Scores: \n{scaled_pytorch_logits[0]}")

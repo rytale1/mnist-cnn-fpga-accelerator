@@ -21,18 +21,18 @@ module convolver #(
     parameter N = 8,     //total bit width
     parameter Q = 4      //number of fractional bits
 ) (
-    input clk,                          //clock
-    input ce,                           //clock enable
-    input global_rst,                   //global reset
-    input [N - 1:0] activation,         //single incoming pixel value
-    input [(k * k) * N - 1:0] weights1,  //9 weights inside the kernel
-    output [N - 1:0] conv_op, //convolution output (single integer)
-    output valid_conv,        //convolution operation was valid
-    output end_conv           //image has been cleared
+    input clk,                                  //clock
+    input ce,                                   //clock enable
+    input global_rst,                           //global reset
+    input [N - 1:0] activation,                 //single incoming pixel value
+    input [(k * k) * N - 1:0] weights1,         //9 weights inside the kernel
+    output [N - 1:0] conv_op,                   //convolution output (single integer)
+    output valid_conv,                          //convolution operation was valid
+    output end_conv                             //image has been cleared
 );
 
-wire [N-1:0] sum [k*k+1:0];    //running sum for MAC operations until end of convolution is reached
-wire [N-1:0] weight [0:k*k-1]; //9 weights stored in a multi-dimensional vector; makes up the kernel
+wire signed [31:0] sum [0:k*k];    //running sum for MAC operations until end of convolution is reached
+wire [N-1:0] weight [0:k*k-1];     //9 weights stored in a multi-dimensional vector; makes up the kernel
 
 //slice the massive vector containing the weights amongst the new multi-dimensional vector
 generate
@@ -56,24 +56,25 @@ generate
         if((i + 1) % k == 0) begin  //case 1: end of the row
             //special case for the very last operation in the convolver
             //in this case, we just assign the output to the final output conv_op
+            // (Note: Modified to assign to sum[i+1] first for the 16-to-8 bit saturation check!)
             if(i == k*k - 1) begin
                 (* use_dsp = "yes" *) //confirm FPGA DSP-slice utilization
                 //fires a the final MAC operation
-                mac_manual #(.N(N), .Q(Q)) mac(
+                mac_manual #(.N(N), .Q(Q), .ACC_W(32)) mac(
                     .clk(clk),
                     .ce(ce),
                     .sclr(global_rst),
                     .a(activation),
                     .b(weight[i]),
                     .c(sum[i]),
-                    .p(conv_op)
+                    .p(sum[i+1])
                 );
             end
             else begin
-                wire [N-1:0] tmp2;
+                wire [31:0] tmp2; 
                 (* use_dsp = "yes" *)
                 //fires a MAC operation and puts the output into another temporary register
-                mac_manual #(.N(N), .Q(Q)) mac(
+                mac_manual #(.N(N), .Q(Q), .ACC_W(32)) mac(
                     .clk(clk),
                     .ce(ce),
                     .sclr(global_rst),
@@ -84,7 +85,7 @@ generate
                 );
                 //takes the current sum and stalls it inside of a line buffer until the clock updates to the subsequent row inside of the kernel window
                 //ex. 3 pixels processed in first row, must wait for the rest of the 25 pixels (MNIST) before we reach the correct pixel on the second row
-                variable_shift_reg #(.WIDTH(N), .SIZE(n - k)) line_buffer (
+                variable_shift_reg #(.WIDTH(32), .SIZE(n - k)) line_buffer ( // THE FIX: Line buffer set to 16 bits
                     .data_in(tmp2),   
                     .clk(clk),
                     .ce(ce),
@@ -95,7 +96,7 @@ generate
         end
         else begin  //case 2: middle or beginning of the row
             (* use_dsp = "yes" *)
-            mac_manual #(.N(N), .Q(Q)) mac2(
+            mac_manual #(.N(N), .Q(Q), .ACC_W(32)) mac2(
                 .clk(clk),
                 .ce(ce),
                 .sclr(global_rst),
@@ -107,6 +108,13 @@ generate
         end
     end
 endgenerate
+
+//final saturation logic
+//safely clamp the final 16-bit 3x3 sum down to 8 bits for the conv_op output wire
+wire signed [31:0] scaled_sum = sum[k*k] >>> Q; 
+assign conv_op = (scaled_sum > 32'sd127)  ? 8'sd127 :
+                 (scaled_sum < -32'sd128) ? -8'sd128 :
+                 scaled_sum[7:0];
 
 /*
 * sequential logic below makes sense of the 1D stream of pixels that represent the 
